@@ -54,7 +54,7 @@ async def register_mergemind_agents(base_url: str, registration_key: str, room_i
                         "event_reporting": [],
                     },
                     "metadata": {"application": "MergeMind", "role": role.id},
-                    "overwrite": False,
+                    "overwrite": True,
                 }
                 response = None
                 try:
