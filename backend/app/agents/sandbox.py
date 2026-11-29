@@ -6,14 +6,19 @@ from pathlib import Path
 
 from backend.app.agents.patch_safety import validate_unified_diff
 from backend.app.agents.repository import parse_repository_url
+from backend.app.core.config import settings
+
+
+EXCLUDED_TEST_DIRS = {
+    ".git", ".venv", "venv", "node_modules", "__pycache__",
+    ".tox", ".mypy_cache", ".pytest_cache", "site-packages",
+}
 
 
 async def _run(args: list[str], *, cwd: str | None = None, env: dict | None = None,
                timeout: int = 90) -> tuple[int, str]:
     process = await asyncio.create_subprocess_exec(
-        *args,
-        cwd=cwd,
-        env=env,
+        *args, cwd=cwd, env=env,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
     )
@@ -26,10 +31,42 @@ async def _run(args: list[str], *, cwd: str | None = None, env: dict | None = No
     return process.returncode or 0, output.decode("utf-8", errors="replace")[-8000:]
 
 
-async def verify_patch_in_sandbox(repository_url: str, patch: str) -> str:
-    """Apply a model patch to a disposable clone and run syntax-only checks in Docker.
+def _has_python_tests(root: Path) -> bool:
+    """Find Python test files without traversing virtualenvs or vendored trees."""
+    for current, dirs, files in os.walk(root):
+        dirs[:] = [name for name in dirs if name not in EXCLUDED_TEST_DIRS]
+        if any((name.startswith("test_") and name.endswith(".py")) or name.endswith("_test.py")
+               for name in files):
+            return True
+    return False
 
-    No repository code, package installation, project test, or shell script is executed.
+
+def _container_security_args(checkout: Path) -> list[str]:
+    """Restrictive Docker runtime profile for untrusted repository code."""
+    return [
+        "--rm", "--network=none", "--read-only", "--cap-drop=ALL",
+        "--security-opt=no-new-privileges", "--pids-limit=64",
+        "--memory=768m", "--cpus=1", "--ulimit", "nofile=256:256",
+        "--user=65534:65534",
+        "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=128m",
+        "-e", "HOME=/tmp", "-e", "TMPDIR=/tmp",
+        "-e", "PYTHONDONTWRITEBYTECODE=1",
+        "-e", "PYTHONPYCACHEPREFIX=/tmp/mergemind-pycache",
+        "-e", "PYTEST_DISABLE_PLUGIN_AUTOLOAD=1",
+        "-v", f"{checkout}:/workspace:ro", "-w", "/workspace",
+    ]
+
+
+async def _image_exists(docker: str, image: str) -> bool:
+    code, _ = await _run([docker, "image", "inspect", image], timeout=10)
+    return code == 0
+
+
+async def verify_patch_in_sandbox(repository_url: str, patch: str) -> str:
+    """Validate a diff in a disposable clone and run supported Python tests.
+
+    Repository code is executed only inside a no-network, read-only Docker container.
+    The target repository is never modified. Project dependencies are not installed.
     """
     try:
         patch = validate_unified_diff(patch)
@@ -40,7 +77,11 @@ async def verify_patch_in_sandbox(repository_url: str, patch: str) -> str:
     if not shutil.which("git"):
         return "PARTIAL — Git is not installed. Patch application and sandbox checks were not run."
 
-    owner, repo = parse_repository_url(repository_url)
+    try:
+        owner, repo = parse_repository_url(repository_url)
+    except Exception as exc:
+        return f"FAILED — repository URL validation: {exc}"
+
     with tempfile.TemporaryDirectory(prefix="mergemind-review-") as temp:
         root = Path(temp)
         checkout = root / "source"
@@ -54,38 +95,34 @@ async def verify_patch_in_sandbox(repository_url: str, patch: str) -> str:
         clone_code, clone_output = await _run(
             ["git", "clone", "--depth", "1", "--no-recurse-submodules",
              f"https://github.com/{owner}/{repo}.git", str(checkout)],
-            env=safe_env,
-            timeout=120,
+            env=safe_env, timeout=120,
         )
         if clone_code != 0:
-            return f"FAILED — could not create disposable public repository checkout. {clone_output[-1500:]}"
+            return ("FAILED — could not create disposable public repository checkout. "
+                    f"{clone_output[-1500:]}")
 
         patch_file = root / "proposal.patch"
         patch_file.write_text(patch, encoding="utf-8")
         check_code, check_output = await _run(
             ["git", "apply", "--check", str(patch_file)],
-            cwd=str(checkout),
-            env=safe_env,
-            timeout=20,
+            cwd=str(checkout), env=safe_env, timeout=20,
         )
         if check_code != 0:
-            return f"FAILED — proposed diff does not apply cleanly to the repository. {check_output[-1500:]}"
+            return ("FAILED — proposed diff does not apply cleanly to the repository. "
+                    f"{check_output[-1500:]}")
         apply_code, apply_output = await _run(
             ["git", "apply", str(patch_file)],
-            cwd=str(checkout),
-            env=safe_env,
-            timeout=20,
+            cwd=str(checkout), env=safe_env, timeout=20,
         )
         if apply_code != 0:
-            return f"FAILED — could not apply the proposal to the disposable checkout. {apply_output[-1500:]}"
+            return ("FAILED — could not apply the proposal to the disposable checkout. "
+                    f"{apply_output[-1500:]}")
         diff_code, diff_output = await _run(
-            ["git", "diff", "--check"],
-            cwd=str(checkout),
-            env=safe_env,
-            timeout=20,
+            ["git", "diff", "--check"], cwd=str(checkout), env=safe_env, timeout=20,
         )
         if diff_code != 0:
-            return f"FAILED — git diff --check found whitespace or patch-format problems. {diff_output[-1500:]}"
+            return ("FAILED — git diff --check found whitespace or patch-format problems. "
+                    f"{diff_output[-1500:]}")
 
         result = [
             "Patch application: PASS (disposable clone only)",
@@ -94,41 +131,51 @@ async def verify_patch_in_sandbox(repository_url: str, patch: str) -> str:
         docker = shutil.which("docker")
         if not docker:
             result.append("Python syntax check: SKIPPED (Docker is not installed)")
-            result.append("Project tests: NOT RUN (untrusted repository code is never executed)")
+            result.append("Project tests: NOT RUN (untrusted code is never executed on the host)")
             return "\n".join(result)
 
-        image_code, image_output = await _run(
-            [docker, "image", "inspect", "python:3.12-slim"],
-            timeout=10,
-        )
-        if image_code != 0:
-            result.append("Python syntax check: SKIPPED (python:3.12-slim image is not already available locally)")
-            result.append("Project tests: NOT RUN (untrusted repository code is never executed)")
+        syntax_image = "python:3.12-slim"
+        if not await _image_exists(docker, syntax_image):
+            result.append("Python syntax check: SKIPPED (python:3.12-slim image is not available locally)")
+            result.append("Project tests: NOT RUN (sandbox image unavailable)")
             return "\n".join(result)
 
-        docker_code, docker_output = await _run(
-            [
-                docker, "run", "--rm",
-                "--network=none",
-                "--read-only",
-                "--cap-drop=ALL",
-                "--security-opt=no-new-privileges",
-                "--pids-limit=64",
-                "--memory=384m",
-                "--cpus=1",
-                "--user=65534:65534",
-                "--tmpfs", "/tmp:rw,noexec,nosuid,size=64m",
-                "-e", "PYTHONPYCACHEPREFIX=/tmp/mergemind-pycache",
-                "-v", f"{checkout}:/workspace:ro",
-                "-w", "/workspace",
-                "python:3.12-slim",
-                "python", "-m", "compileall", "-q", ".",
-            ],
+        security_args = _container_security_args(checkout)
+        syntax_code, syntax_output = await _run(
+            [docker, "run", *security_args, syntax_image, "python", "-m", "compileall", "-q", "."],
             timeout=90,
         )
-        if docker_code == 0:
+        if syntax_code == 0:
             result.append("Python syntax check: PASS (read-only, no-network Docker container)")
         else:
-            result.append(f"Python syntax check: FAIL (exit {docker_code}) {docker_output[-1500:]}")
-        result.append("Project tests: NOT RUN (no project code or test suite was executed)")
+            result.append(f"Python syntax check: FAIL (exit {syntax_code}) {syntax_output[-1500:]}")
+            result.append("Project tests: NOT RUN (syntax validation failed)")
+            return "\n".join(result)
+
+        if not _has_python_tests(checkout):
+            result.append("Project tests: SKIPPED (no Python test files detected)")
+            result.append("Dependencies: NOT INSTALLED (project dependency installation is intentionally disabled)")
+            return "\n".join(result)
+
+        test_image = settings.sandbox_test_image
+        if not await _image_exists(docker, test_image):
+            result.append(f"Project tests: SKIPPED (sandbox test image '{test_image}' is not installed; "
+                          "build it with scripts/build-sandbox-image.sh)")
+            result.append("Dependencies: NOT INSTALLED (project dependency installation is intentionally disabled)")
+            return "\n".join(result)
+
+        test_code, test_output = await _run(
+            [docker, "run", *security_args, test_image, "python", "-m", "pytest",
+             "-q", "--tb=short", "--disable-warnings", "--maxfail=1", "-p", "no:cacheprovider"],
+            timeout=settings.sandbox_test_timeout_seconds,
+        )
+        if test_code == 0:
+            result.append("Project tests: PASS (pytest executed inside the isolated container)")
+        elif test_code == 124:
+            result.append("Project tests: TIMEOUT (sandbox execution limit reached)")
+        else:
+            result.append(f"Project tests: FAIL (exit {test_code})")
+        result.append("Project test output:")
+        result.append(test_output or "(no test output)")
+        result.append("Dependencies: NOT INSTALLED (project dependency installation is intentionally disabled)")
         return "\n".join(result)
