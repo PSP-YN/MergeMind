@@ -11,6 +11,8 @@ class Settings(BaseSettings):
     llm_model: str = "qwen2.5-coder:3b"
     llm_timeout_seconds: int = 120
     switch_reconnect_seconds: int = 5
+    sandbox_test_image: str = "mergemind-sandbox:py312"
+    sandbox_test_timeout_seconds: int = 180
 
     model_config = SettingsConfigDict(
         env_file=".env",
