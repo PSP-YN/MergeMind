@@ -203,3 +203,27 @@ def test_switch_registration_url_rejects_query_parameters():
         assert False, "expected ValidationError"
     except ValidationError:
         pass
+
+
+
+def test_patch_validator_rejects_git_metadata_path():
+    patch = (
+        "diff --git a/.git/config b/.git/config\\n"
+        "--- a/.git/config\\n"
+        "+++ b/.git/config\\n"
+        "@@ -1 +1 @@\\n-a\\n+b"
+    )
+    try:
+        validate_unified_diff(patch)
+        assert False, "expected UnsafePatch"
+    except UnsafePatch:
+        pass
+
+
+def test_patch_validator_rejects_missing_hunk():
+    patch = "diff --git a/app.py b/app.py\\n--- a/app.py\\n+++ b/app.py"
+    try:
+        validate_unified_diff(patch)
+        assert False, "expected UnsafePatch"
+    except UnsafePatch:
+        pass
