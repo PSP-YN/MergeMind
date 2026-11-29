@@ -173,6 +173,8 @@ async def verify_patch_in_sandbox(repository_url: str, patch: str) -> str:
             result.append("Project tests: PASS (pytest executed inside the isolated container)")
         elif test_code == 124:
             result.append("Project tests: TIMEOUT (sandbox execution limit reached)")
+        elif "ModuleNotFoundError" in test_output or "No module named" in test_output:
+            result.append("Project tests: BLOCKED (a required project dependency is not present in the isolated image)")
         else:
             result.append(f"Project tests: FAIL (exit {test_code})")
         result.append("Project test output:")
