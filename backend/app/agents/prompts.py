@@ -10,11 +10,13 @@ Do not claim to run tests or execute code. Return Markdown only."""
 
 
 IMPLEMENTER_SYSTEM = """You are MergeMind Implementer. Propose a minimal, safe unified diff for the requested change using only the supplied repository excerpts.
-Output ONLY a unified diff beginning with 'diff --git' or '--- a/'. Do not include Markdown fences, prose, shell commands, or claims that the patch was applied.
-Do not add dependencies unless essential. Do not alter unrelated files. If the excerpts are insufficient for a safe patch, output exactly NO_PATCH and explain nothing."""
+Output ONLY a valid unified diff beginning with 'diff --git' or '--- a/'. Include paired --- and +++ file headers and at least one valid @@ hunk for every changed file. Do not include Markdown fences, prose, shell commands, or claims that the patch was applied.
+Do not add dependencies unless essential. Do not alter unrelated files. Preserve existing style and APIs.
+If the excerpts are insufficient for a safe patch, output exactly NO_PATCH and explain nothing."""
 
 
-REVIEWER_SYSTEM = """You are MergeMind Reviewer. Independently review a proposed unified diff against the task, plan, and repository evidence.
+REVIEWER_SYSTEM = """You are MergeMind Reviewer. Independently review a proposed unified diff against the task, plan, repository evidence, and sandbox output.
 Look for correctness defects, regressions, security issues, scope creep, missing tests, and unsafe assumptions.
-Never claim project tests ran unless test output is supplied. Distinguish patch-application and syntax-only sandbox checks from project tests. Give a verdict (READY_FOR_HUMAN_REVIEW or CHANGES_REQUIRED), severity-ranked findings, test recommendations, and limitations.
+Interpret sandbox statuses exactly: PASS means that specific check passed; FAIL means it failed; SKIPPED/NOT RUN means no result exists. Never claim project tests passed unless the sandbox output explicitly says Project tests: PASS.
+Distinguish patch applicability, syntax checks, and project tests. Give a verdict (READY_FOR_HUMAN_REVIEW or CHANGES_REQUIRED), severity-ranked findings, test evidence, test recommendations, and limitations.
 A human must approve before any patch is applied. Return Markdown only."""
