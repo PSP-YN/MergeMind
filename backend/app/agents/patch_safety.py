@@ -7,7 +7,7 @@ class UnsafePatch(ValueError):
 
 _MAX_PATCH_BYTES = 500_000
 _DIFF_HEADER = re.compile(r"^diff --git a/(.+) b/(.+)$", re.MULTILINE)
-_FILE_HEADER = re.compile(r"^(?:---|\\+\\+) ([ab]/[^\\s]+|/dev/null)(?:\\t.*)?$", re.MULTILINE)
+_FILE_HEADER = re.compile(r"^(?:---|\+\+\+) ([ab]/[^\s]+|/dev/null)(?:\t.*)?$", re.MULTILINE)
 
 
 def _validate_path(path: str) -> None:
@@ -24,9 +24,10 @@ def _validate_path(path: str) -> None:
 
 def validate_unified_diff(patch: str) -> str:
     patch = patch.strip()
-    if patch.startswith("```") and patch.endswith("```"):
+    fence = chr(96) * 3
+    if patch.startswith(fence) and patch.endswith(fence):
         lines = patch.splitlines()
-        if len(lines) >= 3 and lines[-1].strip() == "```":
+        if len(lines) >= 3 and lines[-1].strip() == fence:
             patch = "\n".join(lines[1:-1]).strip()
     if patch == "NO_PATCH":
         return patch
