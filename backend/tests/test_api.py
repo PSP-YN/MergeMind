@@ -227,3 +227,13 @@ def test_patch_validator_rejects_missing_hunk():
         assert False, "expected UnsafePatch"
     except UnsafePatch:
         pass
+
+
+
+def test_patch_validator_rejects_git_metadata_file_header_without_diff_header():
+    patch = "--- a/.git/config\\n+++ b/.git/config\\n@@ -1 +1 @@\\n-a\\n+b"
+    try:
+        validate_unified_diff(patch)
+        assert False, "expected UnsafePatch"
+    except UnsafePatch:
+        pass
