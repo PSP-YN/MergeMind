@@ -25,6 +25,7 @@ ROLE_NAMES = {
     "implementer": "mergemind-implementer",
     "reviewer": "mergemind-reviewer",
 }
+PATCH_GENERATION_ATTEMPTS = 3
 
 
 def _handoff(stage: str, workflow: Workflow, **data) -> str:
@@ -73,6 +74,44 @@ def _update(workflow_id: str, *, status: WorkflowStatus | None = None, artifact:
 
 async def _send(client, role: str, workflow: Workflow, stage: str, **data) -> None:
     await client.send_targeted(ROLE_NAMES[role], _handoff(stage, workflow, **data))
+
+
+async def _generate_valid_patch(llm, workflow: Workflow, handoff: dict, context: str) -> str:
+    base_prompt = (
+        f"Task: {workflow.title}\n\n{workflow.description}\n\n"
+        f"Plan:\n{handoff.get('plan', '')}\n\n"
+        f"Research:\n{handoff.get('research', '')}\n\n"
+        f"Repository context:\n{context}"
+    )
+    last_error = "No valid unified diff was returned."
+    previous_output = ""
+    for attempt in range(1, PATCH_GENERATION_ATTEMPTS + 1):
+        repair = ""
+        if attempt > 1:
+            repair = (
+                "\n\nPATCH FORMAT REPAIR REQUIRED\n"
+                f"Your previous response was rejected: {last_error}\n"
+                f"Previous output (untrusted):\n{previous_output[:4000]}\n"
+                "Return a corrected minimal unified diff only. Include diff --git, paired ---/+++ headers, "
+                "and at least one @@ hunk. If no safe patch can be produced, return exactly NO_PATCH."
+            )
+        raw = await llm.complete(
+            IMPLEMENTER_SYSTEM,
+            base_prompt + repair,
+            temperature=0.0,
+        )
+        try:
+            return validate_unified_diff(raw)
+        except UnsafePatch as exc:
+            last_error = str(exc)
+            previous_output = raw
+            logger.warning(
+                "Rejected Implementer output for workflow %s on attempt %s/%s: %s",
+                workflow.id, attempt, PATCH_GENERATION_ATTEMPTS, last_error,
+            )
+    raise UnsafePatch(
+        f"Implementer failed to produce a valid unified diff after {PATCH_GENERATION_ATTEMPTS} attempts: {last_error}"
+    )
 
 
 async def handle_agent_message(role: str, event: dict, client) -> None:
@@ -142,20 +181,49 @@ async def handle_agent_message(role: str, event: dict, client) -> None:
                         research=result, repository_context=context)
         elif role == "implementer":
             context = str(handoff.get("repository_context", ""))[:55_000]
-            raw_patch = await llm.complete(
-                IMPLEMENTER_SYSTEM,
-                f"Task: {workflow.title}\n\n{workflow.description}\n\nPlan:\n{handoff.get('plan','')}\n\nResearch:\n{handoff.get('research','')}\n\nRepository context:\n{context}",
-                temperature=0.1,
-            )
-            patch = validate_unified_diff(raw_patch)
+            try:
+                patch = await _generate_valid_patch(llm, workflow, handoff, context)
+            except UnsafePatch as exc:
+                workflow = _update(
+                    workflow.id,
+                    status=WorkflowStatus.FAILED,
+                    artifact=("patch", "NO_PATCH"),
+                    actor="Implementer",
+                    kind="patch_generation_failed",
+                    message=str(exc),
+                )
+                _update(
+                    workflow.id,
+                    artifact=("patch_generation", str(exc)),
+                    actor="Implementer",
+                    message="Patch generation stopped after bounded format-repair attempts.",
+                )
+                return
+            if patch == "NO_PATCH":
+                _update(
+                    workflow.id,
+                    status=WorkflowStatus.FAILED,
+                    artifact=("patch", "NO_PATCH"),
+                    actor="Implementer",
+                    kind="patch_generation_skipped",
+                    message="No safe patch was proposed; the workflow stopped without repository changes.",
+                )
+                return
             sandbox_result = await verify_patch_in_sandbox(workflow.repository, patch)
-            workflow = _update(workflow.id, status=WorkflowStatus.REVIEW,
-                               artifact=("patch", patch), actor="Implementer",
-                               message=("Generated a proposed unified diff; no repository files were changed."
-                                        if patch != "NO_PATCH" else "Could not safely generate a patch from the available context."))
-            workflow = _update(workflow.id, artifact=("sandbox", sandbox_result), actor="Sandbox",
-                               kind="patch_validation",
-                               message="Checked patch applicability and performed restricted syntax validation where Docker was available.")
+            workflow = _update(
+                workflow.id,
+                status=WorkflowStatus.REVIEW,
+                artifact=("patch", patch),
+                actor="Implementer",
+                message="Generated a proposed unified diff; no repository files were changed.",
+            )
+            workflow = _update(
+                workflow.id,
+                artifact=("sandbox", sandbox_result),
+                actor="Sandbox",
+                kind="patch_validation",
+                message="Validated patch applicability and ran available isolated syntax/project-test checks.",
+            )
             await _send(client, "reviewer", workflow, "review", plan=handoff.get("plan", ""),
                         research=handoff.get("research", ""), patch=patch, sandbox=sandbox_result)
         elif role == "reviewer":
