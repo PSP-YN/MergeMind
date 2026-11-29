@@ -198,6 +198,11 @@ async def handle_agent_message(role: str, event: dict, client) -> None:
                     actor="Implementer",
                     message="Patch generation stopped after bounded format-repair attempts.",
                 )
+                await client.post_message(
+                    f"MergeMind stopped workflow {workflow.id}: no valid unified diff was produced after "
+                    f"{PATCH_GENERATION_ATTEMPTS} attempts. No repository files were changed. "
+                    "See the dashboard for the validation error."
+                )
                 return
             if patch == "NO_PATCH":
                 _update(
@@ -207,6 +212,10 @@ async def handle_agent_message(role: str, event: dict, client) -> None:
                     actor="Implementer",
                     kind="patch_generation_skipped",
                     message="No safe patch was proposed; the workflow stopped without repository changes.",
+                )
+                await client.post_message(
+                    f"MergeMind stopped workflow {workflow.id}: the Implementer could not justify a safe patch "
+                    "from the available repository evidence. No repository files were changed."
                 )
                 return
             sandbox_result = await verify_patch_in_sandbox(workflow.repository, patch)

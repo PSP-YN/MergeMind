@@ -2,6 +2,7 @@ import asyncio
 import os
 import shutil
 import tempfile
+from uuid import uuid4
 from pathlib import Path
 
 from backend.app.agents.patch_safety import validate_unified_diff
@@ -16,7 +17,7 @@ EXCLUDED_TEST_DIRS = {
 
 
 async def _run(args: list[str], *, cwd: str | None = None, env: dict | None = None,
-               timeout: int = 90) -> tuple[int, str]:
+               timeout: int = 90, cleanup_container: str | None = None) -> tuple[int, str]:
     process = await asyncio.create_subprocess_exec(
         *args, cwd=cwd, env=env,
         stdout=asyncio.subprocess.PIPE,
@@ -27,6 +28,16 @@ async def _run(args: list[str], *, cwd: str | None = None, env: dict | None = No
     except TimeoutError:
         process.kill()
         await process.communicate()
+        if cleanup_container:
+            try:
+                cleanup = await asyncio.create_subprocess_exec(
+                    "docker", "rm", "-f", cleanup_container,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.STDOUT,
+                )
+                await asyncio.wait_for(cleanup.communicate(), timeout=10)
+            except Exception:
+                pass
         return 124, f"Command timed out after {timeout} seconds: {args[0]}"
     return process.returncode or 0, output.decode("utf-8", errors="replace")[-8000:]
 
@@ -46,7 +57,7 @@ def _container_security_args(checkout: Path) -> list[str]:
     return [
         "--rm", "--network=none", "--read-only", "--cap-drop=ALL",
         "--security-opt=no-new-privileges", "--pids-limit=64",
-        "--memory=768m", "--cpus=1", "--ulimit", "nofile=256:256",
+        "--memory=768m", "--memory-swap=768m", "--cpus=1", "--ulimit", "nofile=256:256",
         "--user=65534:65534",
         "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=128m",
         "-e", "HOME=/tmp", "-e", "TMPDIR=/tmp",
@@ -102,7 +113,7 @@ async def verify_patch_in_sandbox(repository_url: str, patch: str) -> str:
                     f"{clone_output[-1500:]}")
 
         patch_file = root / "proposal.patch"
-        patch_file.write_text(patch, encoding="utf-8")
+        patch_file.write_text(patch.rstrip("\n") + "\n", encoding="utf-8")
         check_code, check_output = await _run(
             ["git", "apply", "--check", str(patch_file)],
             cwd=str(checkout), env=safe_env, timeout=20,
@@ -134,16 +145,22 @@ async def verify_patch_in_sandbox(repository_url: str, patch: str) -> str:
             result.append("Project tests: NOT RUN (untrusted code is never executed on the host)")
             return "\n".join(result)
 
-        syntax_image = "python:3.12-slim"
-        if not await _image_exists(docker, syntax_image):
-            result.append("Python syntax check: SKIPPED (python:3.12-slim image is not available locally)")
-            result.append("Project tests: NOT RUN (sandbox image unavailable)")
+        test_image = settings.sandbox_test_image
+        if not await _image_exists(docker, test_image):
+            result.append(
+                f"Python syntax check: SKIPPED (sandbox test image '{test_image}' is not installed; "
+                "build it with scripts/build-sandbox-image.sh)"
+            )
+            result.append("Project tests: SKIPPED (sandbox test image unavailable)")
             return "\n".join(result)
 
         security_args = _container_security_args(checkout)
+        syntax_container = f"mergemind-syntax-{uuid4().hex[:12]}"
         syntax_code, syntax_output = await _run(
-            [docker, "run", *security_args, syntax_image, "python", "-m", "compileall", "-q", "."],
+            [docker, "run", "--name", syntax_container, *security_args,
+             test_image, "python", "-m", "compileall", "-q", "."],
             timeout=90,
+            cleanup_container=syntax_container,
         )
         if syntax_code == 0:
             result.append("Python syntax check: PASS (read-only, no-network Docker container)")
@@ -154,20 +171,17 @@ async def verify_patch_in_sandbox(repository_url: str, patch: str) -> str:
 
         if not _has_python_tests(checkout):
             result.append("Project tests: SKIPPED (no Python test files detected)")
-            result.append("Dependencies: NOT INSTALLED (project dependency installation is intentionally disabled)")
+            result.append("Target repository dependencies: NOT INSTALLED (arbitrary dependency installation is intentionally disabled)")
             return "\n".join(result)
 
-        test_image = settings.sandbox_test_image
-        if not await _image_exists(docker, test_image):
-            result.append(f"Project tests: SKIPPED (sandbox test image '{test_image}' is not installed; "
-                          "build it with scripts/build-sandbox-image.sh)")
-            result.append("Dependencies: NOT INSTALLED (project dependency installation is intentionally disabled)")
-            return "\n".join(result)
-
+        test_container = f"mergemind-tests-{uuid4().hex[:12]}"
         test_code, test_output = await _run(
-            [docker, "run", *security_args, test_image, "python", "-m", "pytest",
+            [docker, "run", "--name", test_container, *security_args,
+             "-e", "MERGEMIND_DATABASE_PATH=/tmp/mergemind-tests.sqlite3",
+             test_image, "python", "-m", "pytest",
              "-q", "--tb=short", "--disable-warnings", "--maxfail=1", "-p", "no:cacheprovider"],
             timeout=settings.sandbox_test_timeout_seconds,
+            cleanup_container=test_container,
         )
         if test_code == 0:
             result.append("Project tests: PASS (pytest executed inside the isolated container)")
@@ -179,5 +193,5 @@ async def verify_patch_in_sandbox(repository_url: str, patch: str) -> str:
             result.append(f"Project tests: FAIL (exit {test_code})")
         result.append("Project test output:")
         result.append(test_output or "(no test output)")
-        result.append("Dependencies: NOT INSTALLED (project dependency installation is intentionally disabled)")
+        result.append("Target repository dependencies: NOT INSTALLED (arbitrary dependency installation is intentionally disabled)")
         return "\n".join(result)

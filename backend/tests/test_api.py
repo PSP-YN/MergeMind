@@ -208,10 +208,10 @@ def test_switch_registration_url_rejects_query_parameters():
 
 def test_patch_validator_rejects_git_metadata_path():
     patch = (
-        "diff --git a/.git/config b/.git/config\\n"
-        "--- a/.git/config\\n"
-        "+++ b/.git/config\\n"
-        "@@ -1 +1 @@\\n-a\\n+b"
+        "diff --git a/.git/config b/.git/config\n"
+        "--- a/.git/config\n"
+        "+++ b/.git/config\n"
+        "@@ -1 +1 @@\n-a\n+b"
     )
     try:
         validate_unified_diff(patch)
@@ -221,7 +221,7 @@ def test_patch_validator_rejects_git_metadata_path():
 
 
 def test_patch_validator_rejects_missing_hunk():
-    patch = "diff --git a/app.py b/app.py\\n--- a/app.py\\n+++ b/app.py"
+    patch = "diff --git a/app.py b/app.py\n--- a/app.py\n+++ b/app.py"
     try:
         validate_unified_diff(patch)
         assert False, "expected UnsafePatch"
@@ -231,7 +231,7 @@ def test_patch_validator_rejects_missing_hunk():
 
 
 def test_patch_validator_rejects_git_metadata_file_header_without_diff_header():
-    patch = "--- a/.git/config\\n+++ b/.git/config\\n@@ -1 +1 @@\\n-a\\n+b"
+    patch = "--- a/.git/config\n+++ b/.git/config\n@@ -1 +1 @@\n-a\n+b"
     try:
         validate_unified_diff(patch)
         assert False, "expected UnsafePatch"

@@ -37,9 +37,7 @@ jobs:
           exit 1
 
       - name: Build isolated test image
-        run: docker build -f sandbox/Dockerfile -t mergemind-sandbox:py312 sandbox
+        run: docker build -f sandbox/Dockerfile -t mergemind-sandbox:py312 .
       - name: Smoke test isolated pytest image
         run: |
-          mkdir -p /tmp/mergemind-sandbox-smoke
-          printf 'def test_sandbox_image_is_ready():\n    assert True\n' > /tmp/mergemind-sandbox-smoke/test_smoke.py
-          docker run --rm --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges --pids-limit=32 --memory=256m --cpus=1 --user=65534:65534 --tmpfs /tmp:rw,noexec,nosuid,nodev,size=32m -v /tmp/mergemind-sandbox-smoke:/workspace:ro -w /workspace mergemind-sandbox:py312 python -m pytest -q -p no:cacheprovider
+          docker run --rm --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges --pids-limit=32 --memory=256m --memory-swap=256m --cpus=1 --user=65534:65534 --tmpfs /tmp:rw,noexec,nosuid,nodev,size=32m -e HOME=/tmp -e TMPDIR=/tmp -e PYTHONDONTWRITEBYTECODE=1 -e PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 -v "$PWD/sandbox/smoke:/workspace:ro" -w /workspace mergemind-sandbox:py312 python -m pytest -q -p no:cacheprovider

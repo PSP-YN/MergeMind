@@ -118,10 +118,10 @@ def test_implementer_retries_invalid_diff_output():
     from backend.app.workflow_engine import _generate_valid_patch
 
     valid = (
-        "diff --git a/app.py b/app.py\\n"
-        "--- a/app.py\\n"
-        "+++ b/app.py\\n"
-        "@@ -1 +1 @@\\n-old\\n+new"
+        "diff --git a/app.py b/app.py\n"
+        "--- a/app.py\n"
+        "+++ b/app.py\n"
+        "@@ -1 +1 @@\n-old\n+new"
     )
     llm = SequenceLLM(["I fixed it. Here is the patch.", valid])
     workflow = Workflow(

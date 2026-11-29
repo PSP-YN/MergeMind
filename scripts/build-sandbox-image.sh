@@ -8,6 +8,6 @@ docker build \
   --pull \
   --file "$ROOT/sandbox/Dockerfile" \
   --tag "$IMAGE" \
-  "$ROOT/sandbox"
+  "$ROOT"
 
 echo "Built MergeMind isolated Python test image: $IMAGE"

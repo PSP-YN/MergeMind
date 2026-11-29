@@ -62,7 +62,7 @@ Build the dedicated pytest sandbox image once:
 
     bash scripts/build-sandbox-image.sh
 
-The test image runs with no network, a read-only source mount, a non-root UID, dropped capabilities, and resource limits. It does not install the target project's dependencies.
+The test image includes MergeMind's backend test dependencies. It runs with no network, a read-only source mount, a non-root UID, dropped capabilities, and resource limits. It does not install arbitrary dependencies from the target project.
 
 The model can be changed through the `MERGEMIND_LLM_*` variables in MergeMind's local `.env`. Do not put provider API keys in this repository.
 

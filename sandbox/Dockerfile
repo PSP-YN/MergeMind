@@ -4,6 +4,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1
 
-RUN pip install --no-cache-dir pytest==8.3.5
+COPY backend/requirements.txt /tmp/mergemind-requirements.txt
+RUN pip install --no-cache-dir -r /tmp/mergemind-requirements.txt
 
 WORKDIR /workspace
