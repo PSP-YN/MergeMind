@@ -188,7 +188,7 @@ Build the isolated test image once before a demo:
 
     bash scripts/build-sandbox-image.sh
 
-The sandbox test image is configurable with \`MERGEMIND_SANDBOX_TEST_IMAGE\`; the default is \`mergemind-sandbox:py312\`. The overall test timeout is configurable with \`MERGEMIND_SANDBOX_TEST_TIMEOUT_SECONDS\` (default 180 seconds).
+The sandbox test image is configurable with `MERGEMIND_SANDBOX_TEST_IMAGE`; the default is `mergemind-sandbox:py312`. The overall test timeout is configurable with `MERGEMIND_SANDBOX_TEST_TIMEOUT_SECONDS` (default 180 seconds).
 
 **Sandbox boundaries:** repository source is mounted read-only; containers have no network, no Linux capabilities, no-new-privileges, a non-root UID, process/memory/CPU limits, and a temporary filesystem. MergeMind does not install arbitrary project dependencies. A test result is therefore meaningful only when the project can run with the Python standard library and pytest already present in the sandbox image. Missing dependencies or unsupported test ecosystems must be reported as limitations, not as passing tests. The target repository is never modified.
 
