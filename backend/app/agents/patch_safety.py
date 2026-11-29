@@ -15,10 +15,11 @@ def _validate_path(path: str) -> None:
         return
     if not path or path.startswith("/") or "\\" in path or "\x00" in path:
         raise UnsafePatch("Patch contains an absolute or invalid file path")
-    parts = path.split("/")
+    normalized = path[2:] if path.startswith(("a/", "b/")) else path
+    parts = normalized.split("/")
     if any(part in {"", ".", ".."} for part in parts):
         raise UnsafePatch("Patch contains an unsafe file path")
-    if parts[0] == ".git":
+    if ".git" in parts:
         raise UnsafePatch("Patch may not modify Git metadata")
 
 
