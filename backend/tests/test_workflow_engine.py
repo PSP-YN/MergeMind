@@ -102,3 +102,52 @@ def test_invalid_handoff_does_not_create_workflow():
     client = FakeClient()
     asyncio.run(handle_agent_message("planner", {"body": "plain message"}, client))
     assert store.list_workflows() == []
+
+
+class SequenceLLM:
+    def __init__(self, outputs):
+        self.outputs = list(outputs)
+        self.prompts = []
+
+    async def complete(self, system, user, temperature=0.2):
+        self.prompts.append(user)
+        return self.outputs.pop(0)
+
+
+def test_implementer_retries_invalid_diff_output():
+    from backend.app.workflow_engine import _generate_valid_patch
+
+    valid = (
+        "diff --git a/app.py b/app.py\n"
+        "--- a/app.py\n"
+        "+++ b/app.py\n"
+        "@@ -1 +1 @@\n-old\n+new"
+    )
+    llm = SequenceLLM(["I fixed it. Here is the patch.", valid])
+    workflow = Workflow(
+        title="Fix a reproducible bug",
+        description="Correct the faulty return value and preserve the public API.",
+        repository="https://github.com/example/project",
+    )
+    result = asyncio.run(_generate_valid_patch(llm, workflow, {}, "app.py source"))
+    assert result == valid
+    assert len(llm.prompts) == 2
+    assert "PATCH FORMAT REPAIR REQUIRED" in llm.prompts[1]
+
+
+def test_implementer_stops_after_bounded_invalid_diff_retries():
+    from backend.app.agents.patch_safety import UnsafePatch
+    from backend.app.workflow_engine import _generate_valid_patch
+
+    llm = SequenceLLM(["not a diff", "still not a diff", "no diff again"])
+    workflow = Workflow(
+        title="Fix a reproducible bug",
+        description="Correct the faulty return value and preserve the public API.",
+        repository="https://github.com/example/project",
+    )
+    try:
+        asyncio.run(_generate_valid_patch(llm, workflow, {}, "app.py source"))
+        assert False, "expected bounded patch generation failure"
+    except UnsafePatch as exc:
+        assert "after 3 attempts" in str(exc)
+    assert len(llm.prompts) == 3
