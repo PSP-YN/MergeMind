@@ -34,7 +34,7 @@
           <label for="taskDescription">What needs to change?</label><textarea id="taskDescription" maxlength="10000" placeholder="Describe the bug or feature, expected behavior, constraints, and acceptance criteria."></textarea>
           <label for="repoUrl">Public GitHub repository</label><input id="repoUrl" type="url" placeholder="https://github.com/owner/repository">
           <div class="actions"><button id="startTask">Dispatch through Switch</button><button class="secondary" id="refresh">Refresh workflows</button></div>
-          <p class="hint">The repository is inspected read-only. The Implementer creates a proposed unified diff; the Reviewer evaluates it. Test execution and applying the patch are separate, explicit actions and are not automatic.</p>
+          <p class="hint">The repository is inspected read-only. The Implementer creates a proposed unified diff; an isolated Docker sandbox checks patch applicability and Python syntax, and can run a supported pytest suite when its dedicated image is installed. Project dependencies are not installed automatically. The target repository is never changed.</p>
         </section>
         <section class="panel">
           <div class="panel-head"><h3>Workflow history</h3><span id="workflowCount" class="pill">0 workflows</span></div>
