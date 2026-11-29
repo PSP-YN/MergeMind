@@ -230,7 +230,13 @@ async def handle_agent_message(role: str, event: dict, client) -> None:
             patch = str(handoff.get("patch", "NO_PATCH"))
             result = await llm.complete(
                 REVIEWER_SYSTEM,
-                f"Task: {workflow.title}\n\n{workflow.description}\n\nPlan:\n{handoff.get('plan','')}\n\nResearch:\n{handoff.get('research','')}\n\nProposed patch:\n{patch}\n\nPatch validation sandbox:\n{handoff.get('sandbox','Not run')}\n\nThe sandbox only applies the patch to a disposable clone and performs git diff --check plus Python syntax compilation in a no-network Docker container. No project test suite was executed. State this distinction explicitly.",
+                f"Task: {workflow.title}\n\n{workflow.description}\n\n"
+                f"Plan:\n{handoff.get('plan', '')}\n\n"
+                f"Research:\n{handoff.get('research', '')}\n\n"
+                f"Proposed patch:\n{patch}\n\n"
+                f"Sandbox evidence:\n{handoff.get('sandbox', 'Not run')}\n\n"
+                "State separately whether patch application, syntax checks, and project tests passed, failed, or were skipped. "
+                "Never upgrade skipped or unrun checks into passing results.",
             )
             workflow = _update(workflow.id, status=WorkflowStatus.AWAITING_APPROVAL,
                                artifact=("review", result), actor="Reviewer",
