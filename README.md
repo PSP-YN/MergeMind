@@ -178,3 +178,17 @@ This build is intended to run locally for the hackathon. It is not yet certified
 ## License
 
 MIT
+
+## Isolated patch verification
+
+MergeMind can apply a proposed unified diff to a disposable clone of a public GitHub repository. It then performs patch checks and Python syntax validation in a restricted Docker container. When a Python test suite is detected and the dedicated test image is installed, it also runs pytest inside that container.
+
+Build the isolated test image once before a demo:
+
+    bash scripts/build-sandbox-image.sh
+
+The sandbox test image is configurable with \`MERGEMIND_SANDBOX_TEST_IMAGE\`; the default is \`mergemind-sandbox:py312\`. The overall test timeout is configurable with \`MERGEMIND_SANDBOX_TEST_TIMEOUT_SECONDS\` (default 180 seconds).
+
+**Sandbox boundaries:** repository source is mounted read-only; containers have no network, no Linux capabilities, no-new-privileges, a non-root UID, process/memory/CPU limits, and a temporary filesystem. MergeMind does not install arbitrary project dependencies. A test result is therefore meaningful only when the project can run with the Python standard library and pytest already present in the sandbox image. Missing dependencies or unsupported test ecosystems must be reported as limitations, not as passing tests. The target repository is never modified.
+
+This is a hackathon-grade isolation baseline, not a claim of hardened multi-tenant production sandboxing. A production service needs additional isolation (for example, a dedicated VM/microVM boundary), syscall policy review, image provenance, queue limits, and adversarial testing.
